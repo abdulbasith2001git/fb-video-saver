@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FB Video Saver</title>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--text:#e8eaf0;--muted:#9aa3b2;--accent:#4c8dff;--accent2:#3a74d8;--err:#ff6b6b}
+  @media (prefers-color-scheme: light){:root{--bg:#f4f6fa;--card:#fff;--line:#dde2ea;--text:#161a22;--muted:#5d6675;--accent:#1f6feb;--accent2:#1a5cc4;--err:#d33}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh;display:flex;justify-content:center;padding:24px 16px}
+  main{width:100%;max-width:520px}
+  h1{font-size:1.5rem;margin:8px 0 4px}
+  .sub{color:var(--muted);margin:0 0 20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  input{width:100%;padding:13px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:16px}
+  input:focus{outline:2px solid var(--accent);outline-offset:1px}
+  .row{display:flex;gap:8px;margin-top:10px}
+  button,.btn{appearance:none;border:0;border-radius:10px;padding:13px 16px;font-size:16px;font-weight:600;cursor:pointer;background:var(--accent);color:#fff;text-align:center;text-decoration:none;display:block}
+  button:hover,.btn:hover{background:var(--accent2)}
+  button.ghost{background:transparent;color:var(--muted);border:1px solid var(--line)}
+  button:disabled{opacity:.6;cursor:wait}
+  .grow{flex:1}
+  #msg{margin-top:12px;min-height:1.2em;color:var(--err);font-size:.95rem}
+  #result{display:none;margin-top:16px}
+  #result img{width:100%;border-radius:10px;display:block;background:var(--line);aspect-ratio:16/9;object-fit:cover}
+  .title{font-weight:600;margin:10px 0 12px;word-break:break-word}
+  .hint{color:var(--muted);font-size:.85rem;margin-top:10px}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:s .7s linear infinite;vertical-align:-2px;margin-right:8px}
+  @keyframes s{to{transform:rotate(360deg)}}
+  footer{color:var(--muted);font-size:.8rem;margin-top:18px;text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>FB Video Saver</h1>
+  <p class="sub">Paste a public Facebook video link to download it.</p>
+
+  <div class="card">
+    <input id="url" type="url" inputmode="url" placeholder="https://www.facebook.com/share/v/..." autocomplete="off">
+    <div class="row">
+      <button id="go" class="grow">Get video</button>
+      <button id="paste" class="ghost" type="button">Paste</button>
+    </div>
+    <div id="msg" role="alert"></div>
+
+    <div id="result">
+      <img id="thumb" alt="">
+      <div class="title" id="vtitle"></div>
+      <div class="row" id="btns"></div>
+      <div class="hint" id="hint"></div>
+    </div>
+  </div>
+
+  <footer>Only download videos you own or have permission to save.</footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const urlEl = $('url'), go = $('go'), msg = $('msg'), result = $('result');
+
+function safeName(t){ return (t||'facebook_video').replace(/[^\w\- ]+/g,'').trim().slice(0,80) || 'facebook_video'; }
+
+async function saveFile(link, label, title, btn){
+  const old = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Downloading…';
+  try{
+    // Try a real in-page download first
+    const r = await fetch(link);
+    if(!r.ok) throw new Error('blocked');
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = safeName(title)+'.mp4';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 30000);
+    $('hint').textContent = 'Saved. Check your Downloads.';
+  }catch{
+    // Browser blocked the direct download, so open the video file itself
+    window.open(link, '_blank', 'noopener');
+    $('hint').textContent = 'Video opened in a new tab. Tap ⋮ (or long-press the video) and choose Download.';
+  }finally{
+    btn.disabled=false; btn.textContent = old;
+  }
+}
+
+async function getInfo(){
+  msg.textContent=''; result.style.display='none'; $('hint').textContent='';
+  const url = urlEl.value.trim();
+  if(!url){ msg.textContent='Paste a Facebook video link first.'; return; }
+  go.disabled=true; go.innerHTML='<span class="spin"></span>Checking…';
+  try{
+    const r = await fetch('/api/fb?url='+encodeURIComponent(url));
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.error || 'Something went wrong.');
+    $('thumb').src = d.thumbnail || '';
+    $('thumb').style.display = d.thumbnail ? 'block':'none';
+    $('vtitle').textContent = d.title;
+    const btns = $('btns'); btns.innerHTML='';
+    [['HD', d.hd], ['SD', d.sd]].forEach(([label, link])=>{
+      if(!link) return;
+      const b = document.createElement('button'); b.className='grow'; b.textContent='Download '+label;
+      b.onclick = ()=>saveFile(link, label, d.title, b);
+      btns.appendChild(b);
+    });
+    result.style.display='block';
+  }catch(e){ msg.textContent = e.message; }
+  finally{ go.disabled=false; go.textContent='Get video'; }
+}
+
+go.addEventListener('click', getInfo);
+urlEl.addEventListener('keydown', e=>{ if(e.key==='Enter') getInfo(); });
+$('paste').addEventListener('click', async ()=>{
+  try{ urlEl.value = await navigator.clipboard.readText(); getInfo(); }
+  catch{ msg.textContent='Long-press the box and choose Paste.'; }
+});
+</script>
+</body>
+</html>
