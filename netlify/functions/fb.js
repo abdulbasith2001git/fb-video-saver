@@ -59,10 +59,15 @@ function decodeEntities(s) {
           .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
+function isCdn(u) {
+  try { return /(fbcdn\.net|akamaihd\.net|cdninstagram\.com)$/i.test(new URL(u).hostname); } catch { return false; }
+}
+const onlyCdn = (u) => (u && isCdn(u) ? u : null);
+
 function parse(html) {
-  const hd = pick(html, ["browser_native_hd_url", "hd_src_no_ratelimit", "hd_src"]);
-  const sd = pick(html, ["browser_native_sd_url", "sd_src_no_ratelimit", "sd_src"]);
-  const og = meta(html, "og:video:secure_url") || meta(html, "og:video:url") || meta(html, "og:video");
+  const hd = onlyCdn(pick(html, ["browser_native_hd_url", "playable_url_quality_hd", "hd_src_no_ratelimit", "hd_src"]));
+  const sd = onlyCdn(pick(html, ["browser_native_sd_url", "playable_url", "sd_src_no_ratelimit", "sd_src"]));
+  const og = onlyCdn(meta(html, "og:video:secure_url") || meta(html, "og:video:url") || meta(html, "og:video"));
   const title = decodeEntities(meta(html, "og:title")) || "Facebook video";
   const thumbnail = meta(html, "og:image");
   return { hd, sd: sd || (hd ? null : og), title, thumbnail, loginWall: /login_form|id="login_form"|You must log in/i.test(html) };
@@ -75,42 +80,6 @@ exports.handler = async (event) => {
   const url = cleanUrl((event.queryStringParameters || {}).url);
   if (!url) return json(400, { error: "Please paste a valid Facebook video link." });
 
-  const attempts = [
-    { "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", "Accept": "text/html" },
-    HEADERS,
-  ];
-  let res = null, lastStatus = 0, reached = false;
-  for (const h of attempts) {
-    try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 7000);
-      const r = await fetch(url, { headers: h, redirect: "follow", signal: ctrl.signal });
-      clearTimeout(t);
-      reached = true;
-      try {
-        if (!ALLOWED_HOSTS.has(new URL(r.url).hostname.toLowerCase())) {
-          return json(400, { error: "That link doesn't lead to a Facebook video." });
-        }
-      } catch { /* ignore */ }
-      lastStatus = r.status;
-      if (!r.ok) continue;
-      const text = (await r.text()).slice(0, 4_000_000);
-      const parsed = parse(text);
-      if (parsed.hd || parsed.sd) { res = { parsed }; break; }
-      res = { parsed, empty: true };
-    } catch { /* try next */ }
-  }
-
-  if (!reached) return json(502, { error: "Couldn't reach Facebook. Try again in a moment." });
-  if (!res) return json(502, { error: "Facebook refused the request (" + lastStatus + "). It blocks some cloud servers." });
-
-  const r = res.parsed;
-  if (!r.hd && !r.sd) {
-    return json(422, {
-      error: r.loginWall
-        ? "This video looks private or needs a login. Only public videos work."
-        : "No downloadable video found. It may be private, removed, or Facebook blocked the request.",
-    });
-  }
-  return json(200, { title: r.title, thumbnail: r.thumbnail, hd: r.hd, sd: r.sd });
-};
+  const CRAWLER = { "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", "Accept": "text/html" };
+  const queue = [[url, CRAWLER, "crawler"], [url, HEADERS, "browser"]];
+  let extraAdded
