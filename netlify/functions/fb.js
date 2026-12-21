@@ -75,27 +75,36 @@ exports.handler = async (event) => {
   const url = cleanUrl((event.queryStringParameters || {}).url);
   if (!url) return json(400, { error: "Please paste a valid Facebook video link." });
 
-  let res;
-  try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
-    res = await fetch(url, { headers: HEADERS, redirect: "follow", signal: ctrl.signal });
-    clearTimeout(t);
-  } catch {
-    return json(502, { error: "Couldn't reach Facebook. Try again in a moment." });
+  const attempts = [
+    { "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", "Accept": "text/html" },
+    HEADERS,
+  ];
+  let res = null, lastStatus = 0, reached = false;
+  for (const h of attempts) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 7000);
+      const r = await fetch(url, { headers: h, redirect: "follow", signal: ctrl.signal });
+      clearTimeout(t);
+      reached = true;
+      try {
+        if (!ALLOWED_HOSTS.has(new URL(r.url).hostname.toLowerCase())) {
+          return json(400, { error: "That link doesn't lead to a Facebook video." });
+        }
+      } catch { /* ignore */ }
+      lastStatus = r.status;
+      if (!r.ok) continue;
+      const text = (await r.text()).slice(0, 4_000_000);
+      const parsed = parse(text);
+      if (parsed.hd || parsed.sd) { res = { parsed }; break; }
+      res = { parsed, empty: true };
+    } catch { /* try next */ }
   }
 
-  try {
-    if (!ALLOWED_HOSTS.has(new URL(res.url).hostname.toLowerCase())) {
-      return json(400, { error: "That link doesn't lead to a Facebook video." });
-    }
-  } catch { /* ignore */ }
+  if (!reached) return json(502, { error: "Couldn't reach Facebook. Try again in a moment." });
+  if (!res) return json(502, { error: "Facebook refused the request (" + lastStatus + "). It blocks some cloud servers." });
 
-  if (!res.ok) return json(502, { error: "Facebook didn't return the page (" + res.status + "). Try again later." });
-
-  const html = (await res.text()).slice(0, 4_000_000);
-  const r = parse(html);
-
+  const r = res.parsed;
   if (!r.hd && !r.sd) {
     return json(422, {
       error: r.loginWall
