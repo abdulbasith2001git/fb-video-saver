@@ -45,7 +45,7 @@
     <div id="msg" role="alert"></div>
 
     <div id="result">
-      <img id="thumb" alt="">
+      <img id="thumb" alt="" referrerpolicy="no-referrer">
       <div class="title" id="vtitle"></div>
       <div class="row" id="btns"></div>
       <div class="hint" id="hint"></div>
@@ -61,26 +61,16 @@ const urlEl = $('url'), go = $('go'), msg = $('msg'), result = $('result');
 
 function safeName(t){ return (t||'facebook_video').replace(/[^\w\- ]+/g,'').trim().slice(0,80) || 'facebook_video'; }
 
-async function saveFile(link, label, title, btn){
-  const old = btn.textContent;
-  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Downloading…';
-  try{
-    // Try a real in-page download first
-    const r = await fetch(link);
-    if(!r.ok) throw new Error('blocked');
-    const blob = await r.blob();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = safeName(title)+'.mp4';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>URL.revokeObjectURL(a.href), 30000);
-    $('hint').textContent = 'Saved. Check your Downloads.';
-  }catch{
-    // Browser blocked the direct download, so open the video file itself
-    window.open(link, '_blank', 'noopener');
-    $('hint').textContent = 'Video opened in a new tab. Tap ⋮ (or long-press the video) and choose Download.';
-  }finally{
-    btn.disabled=false; btn.textContent = old;
-  }
+function saveFile(link, label, title, btn){
+  // Ask Facebook's server to send the file as a download (dl=1), so the browser saves it
+  // instead of playing it.
+  let dl = link;
+  try{ const u = new URL(link); u.searchParams.set('dl','1'); dl = u.toString(); }catch{}
+  const a = document.createElement('a');
+  a.href = dl; a.rel = 'noopener'; a.download = safeName(title)+'.mp4';
+  document.body.appendChild(a); a.click(); a.remove();
+  $('hint').innerHTML = 'Download started. Check your Downloads. If a video page opens instead, '
+    + 'right-click it and choose <b>Save video as</b> (on phone: tap ⋮ then Download).';
 }
 
 async function getInfo(){
